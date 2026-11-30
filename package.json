@@ -1,0 +1,11 @@
+{
+  "name": "shot-tracker",
+  "private": true,
+  "type": "module",
+  "description": "投籃分析：純瀏覽器的投籃姿勢分析與即時命中率追蹤",
+  "scripts": {
+    "test": "node --test \"tests/*.test.js\"",
+    "serve": "node tests/e2e/serve.mjs",
+    "e2e": "node tests/e2e/live.smoke.mjs && node tests/e2e/offline.smoke.mjs"
+  }
+}
