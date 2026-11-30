@@ -67,3 +67,18 @@ export function mapToSource(box, lb, crop = { x: 0, y: 0 }) {
     y2: (box.y2 - lb.padY) / lb.scale + crop.y,
   };
 }
+
+/**
+ * 模型輸出是否合理：形狀正確、數值都是有限數、類別分數落在 0 到 1。
+ * 有些顯示晶片的 WebGPU 會算出壞掉的數值，啟動時用這個檢查，不合理就改用 WASM。
+ */
+export function outputLooksSane(data, dims, numClasses = CLASS_NAMES.length) {
+  const rows = dims[dims.length - 2], n = dims[dims.length - 1];
+  if (rows !== 4 + numClasses || n <= 0 || data.length < rows * n) return false;
+  for (let i = 0; i < 4 * n; i++) if (!Number.isFinite(data[i])) return false;
+  for (let i = 4 * n; i < rows * n; i++) {
+    const s = data[i];
+    if (!(s >= -1e-3 && s <= 1 + 1e-3)) return false;
+  }
+  return true;
+}

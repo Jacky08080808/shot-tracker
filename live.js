@@ -106,6 +106,14 @@ export function initLive() {
     schedule(my, det);
   }
 
+  // 連點按鈕時，上一次啟動還沒完成就不再啟動一次（否則會留下一個關不掉的鏡頭串流）
+  let startingNow = false;
+  const guarded = (fn) => async (...args) => {
+    if (startingNow) return;
+    startingNow = true;
+    try { await fn(...args); } finally { startingNow = false; }
+  };
+
   async function startCamera() {
     await stop({ keepStatus: true });
     setStatus("開啟鏡頭中…");
@@ -185,8 +193,10 @@ export function initLive() {
   function fit() {
     if (!video.videoWidth) return;
     if (ov.width === video.videoWidth && ov.height === video.videoHeight) return;
+    const hadHoop = !!hoopLock.locked;
     ov.width = video.videoWidth; ov.height = video.videoHeight;
     resetTracking();   // 畫面大小變了（例如手機轉向），舊的座標不能再用
+    if (hadHoop && live.state === "running") setStatus("畫面方向或大小改變了，重新尋找籃框…");
   }
 
   function chips() {
@@ -289,9 +299,10 @@ export function initLive() {
   });
 
   // ---------- 控制項 ----------
-  $("lv-cam").addEventListener("click", () => { userActed = true; startCamera(); });
+  const startCameraOnce = guarded(startCamera), startFileOnce = guarded(startFile);
+  $("lv-cam").addEventListener("click", () => { userActed = true; startCameraOnce(); });
   $("lv-stop").addEventListener("click", () => { userActed = true; stop(); });
-  $("lv-file").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) { userActed = true; startFile(f); } });
+  $("lv-file").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) { userActed = true; startFileOnce(f); } });
   $("lv-relock").addEventListener("click", () => {
     userActed = true;
     setManual(false); resetTracking();
@@ -311,7 +322,7 @@ export function initLive() {
   });
 
   chips();
-  return { live, stop, preload: () => ensureDetector()
+  return { live, stop, preload: () => (window.__swReady || Promise.resolve()).then(ensureDetector)
       .then(() => { if (!userActed) setStatus("準備好了。按「開啟鏡頭」開始，把手機架穩並讓籃框完整入鏡。"); })
       .catch((e) => { if (!userActed) setStatus(e.message + "。請重新整理頁面再試一次。"); }),
   };

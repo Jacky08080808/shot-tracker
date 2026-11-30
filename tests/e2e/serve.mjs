@@ -13,8 +13,10 @@ const MIME = {
 };
 
 export function startServer({ root = ROOT, port = 0, extra = {}, isolate = false } = {}) {
+  const hits = {};   // 每個路徑被要求的次數（測試用）
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://x");
+    hits[url.pathname] = (hits[url.pathname] || 0) + 1;
     let rel = decodeURIComponent(url.pathname);
     if (rel.endsWith("/")) rel += "index.html";
     let file = path.join(root, rel);
@@ -37,7 +39,7 @@ export function startServer({ root = ROOT, port = 0, extra = {}, isolate = false
     });
   });
   return new Promise((resolve) => server.listen(port, "127.0.0.1", () => {
-    resolve({ url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => server.close(r)) });
+    resolve({ hits, url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => server.close(r)) });
   }));
 }
 

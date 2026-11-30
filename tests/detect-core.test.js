@@ -96,3 +96,23 @@ test("mapToSource adds the crop offset", () => {
   const back = mapToSource({ x1: 160, y1: 160, x2: 320, y2: 320, score: 1, cls: 0 }, lb, { x: 300, y: 50 });
   assert.deepEqual([back.x1, back.y1, back.x2, back.y2], [400, 150, 500, 250]);
 });
+
+import { outputLooksSane } from "../detect-core.js";
+
+test("outputLooksSane accepts a normal tensor", () => {
+  const { data, dims } = tensor([[100, 200, 20, 40, 0.9, 0.1], [300, 300, 60, 50, 0.0, 1.0]]);
+  assert.equal(outputLooksSane(data, dims, 2), true);
+});
+
+test("outputLooksSane rejects NaN, infinities, out-of-range scores and wrong shapes", () => {
+  let t = tensor([[100, 200, 20, 40, NaN, 0.1]]);
+  assert.equal(outputLooksSane(t.data, t.dims, 2), false);
+  t = tensor([[Infinity, 200, 20, 40, 0.5, 0.1]]);
+  assert.equal(outputLooksSane(t.data, t.dims, 2), false);
+  t = tensor([[100, 200, 20, 40, 1.7, 0.1]]);
+  assert.equal(outputLooksSane(t.data, t.dims, 2), false);
+  t = tensor([[100, 200, 20, 40, -0.4, 0.1]]);
+  assert.equal(outputLooksSane(t.data, t.dims, 2), false);
+  assert.equal(outputLooksSane(new Float32Array(10), [1, 5, 2], 2), false);
+  assert.equal(outputLooksSane(new Float32Array(0), [1, 6, 0], 2), false);
+});

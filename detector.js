@@ -1,9 +1,17 @@
 // 籃球 / 籃框偵測器：載入 ONNX Runtime Web 與 YOLO 模型，輸入影格、輸出偵測框。
 // 優先用 WebGPU，失敗或不支援時自動退回 WASM。
-import { letterbox, decodeYolo, nms, mapToSource, CLASS_NAMES } from "./detect-core.js";
+import { letterbox, decodeYolo, nms, mapToSource, outputLooksSane, CLASS_NAMES } from "./detect-core.js";
 
 const ENTRY = { webgpu: "ort.webgpu.min.mjs", wasm: "ort.wasm.min.mjs" };
 const LABEL = { webgpu: "WebGPU", wasm: "WASM" };
+// WebGPU 第一次要編譯著色器，手機上可能要十幾秒；超過這個時間就當作卡住，改用 WASM
+const START_TIMEOUT_MS = { webgpu: 30000, wasm: 60000 };
+
+function withTimeout(promise, ms, what) {
+  let timer;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} 逾時`)), ms); });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 /** 依裝置能力決定要嘗試的運算後端順序（純函式） */
 export function pickBackends({ hasWebGPU = false, forced } = {}) {
@@ -41,13 +49,16 @@ export async function createDetector({
   for (const backend of attempts) {
     try {
       onStatus(`啟動偵測模型 (${LABEL[backend]})…`);
-      const ort = await import(base + ENTRY[backend]);
-      ort.env.wasm.wasmPaths = base;
-      ort.env.wasm.numThreads = globalThis.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 4) : 1;
-      ort.env.logLevel = "error";
-      const session = await ort.InferenceSession.create(modelBytes, { executionProviders: [backend], graphOptimizationLevel: "all" });
-      const det = makeDetector(ort, session, backend, size);
-      await det.warmup();   // 第一次推論若失敗（例如 GPU 不支援某運算），在這裡就換下一個後端
+      const det = await withTimeout((async () => {
+        const ort = await import(base + ENTRY[backend]);
+        ort.env.wasm.wasmPaths = base;
+        ort.env.wasm.numThreads = globalThis.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 4) : 1;
+        ort.env.logLevel = "error";
+        const session = await ort.InferenceSession.create(modelBytes, { executionProviders: [backend], graphOptimizationLevel: "all" });
+        const d = makeDetector(ort, session, backend, size);
+        await d.warmup();   // 第一次推論若失敗或結果不合理（例如 GPU 不支援某運算），在這裡就換下一個後端
+        return d;
+      })(), START_TIMEOUT_MS[backend], `啟動 ${LABEL[backend]}`);
       return det;
     } catch (e) {
       lastErr = e;
@@ -77,8 +88,8 @@ function makeDetector(ort, session, backend, size) {
     backend, size, lastMs: 0,
     async warmup() {
       input.fill(114 / 255);
-      const { dims } = await infer();
-      if (dims[dims.length - 2] !== 4 + CLASS_NAMES.length) throw new Error(`模型輸出形狀不符 [${dims}]`);
+      const { data, dims } = await infer();
+      if (!outputLooksSane(data, dims, CLASS_NAMES.length)) throw new Error(`模型輸出不合理 [${dims}]`);
     },
     async detect(source, { crop, confThr = 0.25, iouThr = 0.5 } = {}) {
       if (busy) return null;

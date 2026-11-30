@@ -4,7 +4,35 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f1115">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
 <title>投籃分析</title>
+<script>
+// 註冊 service worker（離線使用，並取得 WASM 多執行緒需要的跨來源隔離）。
+// window.__swReady 在「不需要再重新整理」時才完成，模型下載會等它，免得第一次開啟時白下載一輪。
+window.__swReady = (function () {
+  var skip = !("serviceWorker" in navigator) || location.protocol === "file:" || /[?&]nosw\b/.test(location.search);
+  if (skip) return Promise.resolve("off");
+  return new Promise(function (resolve) {
+    var settled = false;
+    function done(v) { if (!settled) { settled = true; resolve(v); } }
+    function check() {
+      if (!navigator.serviceWorker.controller) return;
+      var already = false;
+      try { already = sessionStorage.getItem("coi-reloaded") === "1"; } catch (e) {}
+      if (window.crossOriginIsolated || already) { done("on"); return; }
+      if (window.__live && window.__live.state !== "idle") { done("on"); return; }   // 已經在使用中就不打斷
+      try { sessionStorage.setItem("coi-reloaded", "1"); } catch (e) { done("on"); return; }
+      location.reload();   // 只在第一次由 service worker 接管時重新整理一次
+    }
+    navigator.serviceWorker.addEventListener("controllerchange", check);
+    navigator.serviceWorker.register("./sw.js").then(check, function () { done("failed"); });
+    setTimeout(function () { done("timeout"); }, 4000);   // service worker 遲遲沒接管就照常繼續
+  });
+})();
+</script>
 <style>
   :root { --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --txt:#e8eaf0; --mut:#8b93a7; --acc:#ffb347; --ok:#5ad38a; --warn:#ff6b6b; }
   * { box-sizing:border-box; }
@@ -199,7 +227,7 @@ async function loadModel() {
   }
   log("姿勢模型載入失敗：" + (lastErr && lastErr.message));
 }
-loadModel();
+(window.__swReady || Promise.resolve()).then(loadModel);
 $("delegate").addEventListener("change", () => { landmarker = null; loadModel(); });
 
 // ---------- 影片 ----------

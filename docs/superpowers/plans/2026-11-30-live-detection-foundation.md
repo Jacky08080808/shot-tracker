@@ -98,7 +98,8 @@
 **Interfaces:**
 - Produces:
   - `createHoopLock({need = 12, window = 20, tol = 0.5}) → {push(box|null), locked: Box|null, progress: 0..1, set(box), reset()}`. Locks to the per-coordinate median once `need` of the last `window` samples have centres within `tol × median box diagonal` of the median centre. After locking, `push` is ignored until `reset()`. `set(box)` locks immediately (manual placement).
-  - `createBallTrack({maxAgeMs = 1500, maxJumpDiam = 4, maxAspect = 1.4}) → {push(box|null, tMs), points: {x,y,w,h,t,score}[], last, clear()}`. Rejects boxes with aspect beyond `maxAspect` or that jump more than `maxJumpDiam` diameters from the previous point within 170 ms; drops points older than `maxAgeMs`.
+  - `createBallTrack({maxAgeMs = 1500, maxDiamPerSec = 60, slackDiam = 1.5, maxAspect = 1.4, gapMs = 500}) → {push(box|null, tMs), points: {x,y,w,h,t,score}[], last, clear()}`. Rejects boxes with aspect beyond `maxAspect` or that move faster than `maxDiamPerSec` ball diameters per second (plus `slackDiam`) from the previous point; after `gapMs` without an accepted point any detection restarts the track; drops points older than `maxAgeMs`. (Changed during implementation: a fixed jump limit rejected real shots at low frame rates.)
+  - `inHoopRegion(pt, hoop)`, `pickBall(dets, hoop, {hi = 0.3, lo = 0.15})`: ball needs score ≥ `hi`, or ≥ `lo` next to the located hoop.
   - `pickBest(dets, cls) → Detection|null` (highest score of that class).
 
 - [ ] **Step 1: failing tests**
@@ -152,3 +153,13 @@ Service worker rules:
 
 - [ ] Build a zip of the site for the project folder, attach it, and deploy to the host the user chose.
 - [ ] Report: what was verified here (desktop Chromium, WASM), what could not be verified (real phone camera, WebGPU on the user's phone), and what the user should check on first launch (backend chip and fps).
+
+## Outcome (2026-11-30)
+
+Tasks 1 to 6 are implemented and committed. Verified in headless Chromium: 41 unit tests, live smoke test (WASM, video source, fake camera, denied camera, manual hoop, `#demo`), offline smoke test, and one WebGPU run on a software adapter giving the same boxes as WASM. Not verified: a real phone camera, and WebGPU on the user's phone.
+
+Measurements worth keeping for step 2:
+- WASM at 640: about 320 ms per frame single-threaded and 145 ms with 4 threads on the dev container.
+- Shrinking the whole frame hurts the ball badly on the practice clip: ball found in 53% of frames at 640, 36% at 416, 16% at 320. The hoop holds up (99%, 99%, 95%).
+- A native-resolution crop around the hoop fed to the model at 416 finds the ball near the hoop about as often as the full frame at 640 (425 vs 417 frames) at under half the cost, and the two miss different frames. `detector.detect` already accepts `crop`.
+- COCO `yolo11n` "sports ball" found the ball in 1% of `demo.mp4` frames, so the generic model is not a fallback.
