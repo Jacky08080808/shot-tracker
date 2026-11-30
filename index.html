@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>投籃分析</title>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --txt:#e8eaf0; --mut:#8b93a7; --acc:#ffb347; --ok:#5ad38a; --warn:#ff6b6b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font-family:-apple-system,"PingFang TC","Noto Sans TC",system-ui,sans-serif; padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  header { padding:14px 16px 6px; display:flex; align-items:baseline; gap:10px; }
+  header h1 { font-size:20px; margin:0; }
+  header span { color:var(--mut); font-size:12px; }
+  main { padding:0 12px 40px; max-width:720px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; margin:10px 0; }
+  .card h2 { font-size:15px; margin:0 0 8px; color:var(--acc); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  label { font-size:13px; color:var(--mut); }
+  input[type=number], select { background:#0f1115; color:var(--txt); border:1px solid var(--line); border-radius:8px; padding:6px 8px; font-size:14px; width:90px; }
+  button { background:#262b36; color:var(--txt); border:1px solid var(--line); border-radius:10px; padding:9px 12px; font-size:14px; }
+  button.primary { background:var(--acc); color:#000; border-color:var(--acc); font-weight:600; }
+  button:disabled { opacity:.4; }
+  #stage { position:relative; width:100%; background:#000; border-radius:10px; overflow:hidden; }
+  #stage video { width:100%; display:block; }
+  #stage canvas { position:absolute; left:0; top:0; width:100%; height:100%; pointer-events:none; }
+  input[type=range] { width:100%; }
+  .big { font-size:26px; font-weight:700; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:8px; }
+  .m { background:#0f1115; border-radius:10px; padding:10px; }
+  .m .k { font-size:12px; color:var(--mut); }
+  .m .v { font-size:20px; font-weight:700; margin-top:2px; }
+  .m .u { font-size:12px; color:var(--mut); font-weight:400; }
+  .m .ref { font-size:11px; color:#6f7890; margin-top:4px; }
+  .mark { color:var(--acc); font-size:13px; }
+  #prog { height:6px; background:#0f1115; border-radius:3px; overflow:hidden; margin:8px 0; }
+  #prog div { height:100%; width:0; background:var(--acc); }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  td, th { border-bottom:1px solid var(--line); padding:5px 4px; text-align:right; white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; }
+  .hint { font-size:12px; color:var(--mut); line-height:1.5; }
+  .note { font-size:12px; color:var(--mut); margin-top:6px; }
+  #toast { position:fixed; left:50%; bottom:30px; transform:translateX(-50%); background:#262b36; padding:8px 14px; border-radius:10px; font-size:13px; display:none; }
+  canvas.chart { width:100%; height:160px; background:#0f1115; border-radius:8px; }
+</style>
+</head>
+<body>
+<header><h1>🏀 投籃分析</h1><span id="status">載入模型中…</span></header>
+<main>
+
+<div class="card" id="c-load">
+  <h2>1. 選影片</h2>
+  <div class="row">
+    <input type="file" id="file" accept="video/*">
+  </div>
+  <div class="row" style="margin-top:8px">
+    <label>身高(cm) <input type="number" id="height" value="185"></label>
+    <label>慣用手 <select id="hand"><option value="right">右</option><option value="left">左</option></select></label>
+    <label>出手距離(m) <input type="number" id="dist" value="6.9" step="0.1"></label>
+    <label>fps <input type="number" id="fps" value="30"></label>
+    <label>運算 <select id="delegate"><option value="GPU">GPU</option><option value="CPU">CPU</option></select></label>
+    <label>鏡頭位置 <select id="cam"><option value="back">正後方</option><option value="front">正前方</option><option value="left">左側</option><option value="right">右側</option><option value="backleft">左後方45°</option><option value="backright">右後方45°</option><option value="auto">自動(前臂方向)</option></select></label>
+  </div>
+  <div class="hint">距離是出手點到籃框中心的水平距離（三分線 6.75 m 外一步約 6.9 m）。fps 會在載入影片時自動偵測。</div>
+</div>
+
+<div class="card" id="c-video" style="display:none">
+  <h2>2. 找到出手瞬間</h2>
+  <div id="stage"><video id="video" playsinline muted preload="auto"></video><canvas id="ov"></canvas></div>
+  <input type="range" id="scrub" min="0" max="1" step="0.001" value="0">
+  <div class="row" style="justify-content:space-between">
+    <span id="tlabel" class="mark">0.00 s</span>
+    <span class="row">
+      <button id="b-prev">◀ 1幀</button><button id="b-next">1幀 ▶</button>
+    </span>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <button id="b-rel" class="primary">標記：球離手</button>
+    <button id="b-rim">標記：球到籃框（選填）</button>
+  </div>
+  <div class="hint" id="marks">尚未標記。拖到球剛離開手指的那一幀，按「球離手」；想算出手角度與球速再標「球到籃框」。</div>
+  <div class="row" style="margin-top:10px">
+    <button id="b-run" class="primary" disabled>開始分析</button>
+    <span id="runinfo" class="hint"></span>
+  </div>
+  <div id="prog"><div></div></div>
+</div>
+
+<div class="card" id="c-res" style="display:none">
+  <h2>3. 結果</h2>
+  <div class="row" style="justify-content:space-between">
+    <span class="hint">出手幀：<b id="relinfo"></b></span>
+    <span class="row"><button id="b-relm">出手 −1</button><button id="b-relp">出手 +1</button></span>
+  </div>
+  <div class="hint" style="margin-bottom:6px">拖動下方滑桿可逐幀檢視骨架；若自動判定的出手幀不對，用上面按鈕微調後數字會重算。</div>
+  <input type="range" id="scrub2" min="0" max="1" step="1" value="0">
+  <div id="res"></div>
+  <canvas class="chart" id="ch1"></canvas>
+  <canvas class="chart" id="ch2" style="margin-top:8px"></canvas>
+  <details style="margin-top:8px"><summary class="hint">逐幀數值（除錯）</summary><pre id="dbgtbl" style="font-size:10px;overflow:auto;max-height:260px;background:#0f1115;padding:6px;border-radius:8px"></pre></details>
+  <div class="row" style="margin-top:10px">
+    <button id="b-save" class="primary">存到紀錄</button>
+    <button id="b-copy">複製 JSON</button>
+  </div>
+</div>
+
+<div class="card" id="c-hist">
+  <h2>紀錄</h2>
+  <div id="hist" class="hint">尚無紀錄。</div>
+  <div class="row" style="margin-top:8px"><button id="b-csv">複製 CSV</button><button id="b-clear">清空</button></div>
+</div>
+
+<div class="card">
+  <h2>指標定義</h2>
+  <div class="hint">
+  <b>手肘角</b>：肩–肘–腕夾角，180° 為完全伸直。<b>肩角</b>：上臂相對軀幹的抬起角度，180° 為手臂直指上方。<b>腕角</b>：前臂–腕–食指，越小代表出手時手腕下壓越多。<br>
+  <b>腳尖方向</b>：以出手時前臂水平方向當 12 點鐘（籃框方向），腳跟→腳尖的方向換算成鐘點；11 點 = 腳尖朝左 30°。<b>站位</b>：右腳在前為正。<br>
+  <b>直線偏差</b>：以出手手同側的「腳踝→手腕」連線為基準，膝、髖、肩、肘在左右方向偏離這條線的距離；越小代表下肢到出手手越接近一直線。<br>
+  <b>力量傳遞方向差</b>：起跳時髖的移動方向 vs 出手前手腕的移動方向，兩者夾角，越接近 0° 代表下肢力量方向與出手方向一致。<br>
+  出手角與球速用「飛行時間 + 拋體物理」反推，需要你標記球到框的那一幀並填入距離；不需要偵測球。<br>
+  所有角度來自 MediaPipe 的 3D 世界座標估計，深度方向誤差較大，同一機位、同一距離下做前後比較最可靠。
+  </div>
+</div>
+</main>
+<div id="toast"></div>
+
+<script type="module">
+import { FilesetResolver, PoseLandmarker } from "./vision_bundle.mjs";
+import * as M from "./metrics.js";
+
+const $ = (id) => document.getElementById(id);
+const video = $("video"), ov = $("ov"), octx = ov.getContext("2d");
+let landmarker = null, fps = 30, duration = 0;
+let tRelease = null, tRim = null;
+let frames = [], relIdx = 0, result = null, winStart = 0;
+
+const toast = (m) => { const t = $("toast"); t.textContent = m; t.style.display = "block"; setTimeout(() => t.style.display = "none", 1800); };
+
+// ---------- 模型 ----------
+async function loadModel() {
+  const log = (m) => { $("status").textContent = m; console.log(m); };
+  const mk = async (delegate) => {
+    const files = await FilesetResolver.forVisionTasks("./wasm");
+    return PoseLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: "./pose_landmarker.wasm", delegate }, runningMode: "VIDEO", numPoses: 1, minPoseDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+  };
+  const want = $("delegate").value;
+  const order = want === "CPU" ? ["CPU"] : ["GPU", "CPU"];
+  let lastErr = null;
+  for (const d of order) {
+    try { log(`載入模型 (${d})…`); landmarker = await mk(d); log(`模型就緒 (${d})`); return; }
+    catch (e) { lastErr = e; console.warn(d + " 失敗", e); }
+  }
+  log("模型載入失敗：" + (lastErr && lastErr.message));
+}
+loadModel();
+$("delegate").addEventListener("change", () => { landmarker = null; loadModel(); });
+
+// ---------- 影片 ----------
+$("file").addEventListener("change", (e) => { const f = e.target.files[0]; if (f) openVideo(f); });
+async function openVideo(file) {
+  video.src = URL.createObjectURL(file);
+  await new Promise((r) => video.addEventListener("loadedmetadata", r, { once: true }));
+  duration = video.duration;
+  $("c-video").style.display = ""; $("c-res").style.display = "none";
+  tRelease = tRim = null; updateMarks();
+  ov.width = video.videoWidth; ov.height = video.videoHeight;
+  $("scrub").max = duration; $("scrub").value = 0;
+  await seek(0);
+  fps = await detectFps(); $("fps").value = fps;
+  toast(`影片 ${duration.toFixed(1)} s，約 ${fps} fps`);
+}
+function seek(t) {
+  return new Promise((res) => {
+    const done = () => { video.removeEventListener("seeked", done); requestAnimationFrame(() => res()); };
+    video.addEventListener("seeked", done);
+    video.currentTime = Math.max(0, Math.min(duration, t));
+  });
+}
+async function detectFps() {
+  if (!("requestVideoFrameCallback" in HTMLVideoElement.prototype)) return 30;
+  const ts = [];
+  await seek(Math.min(1, duration / 2));
+  await new Promise((res) => {
+    const cb = (now, meta) => { ts.push(meta.mediaTime); if (ts.length < 20 && !video.paused) video.requestVideoFrameCallback(cb); else res(); };
+    video.requestVideoFrameCallback(cb);
+    video.play().catch(() => res());
+    setTimeout(res, 2000);
+  });
+  video.pause();
+  if (ts.length < 6) return 30;
+  const d = ts.slice(1).map((t, i) => t - ts[i]).filter((x) => x > 0).sort((a, b) => a - b);
+  const med = d[Math.floor(d.length / 2)];
+  const f = Math.round(1 / med);
+  return [24, 25, 30, 50, 60, 120].reduce((a, b) => Math.abs(b - f) < Math.abs(a - f) ? b : a);
+}
+$("scrub").addEventListener("input", async (e) => { await seek(+e.target.value); $("tlabel").textContent = video.currentTime.toFixed(2) + " s"; });
+$("b-prev").onclick = () => stepFrame(-1);
+$("b-next").onclick = () => stepFrame(1);
+async function stepFrame(n) { fps = +$("fps").value || 30; await seek(video.currentTime + n / fps); $("scrub").value = video.currentTime; $("tlabel").textContent = video.currentTime.toFixed(2) + " s"; }
+$("b-rel").onclick = () => { tRelease = video.currentTime; updateMarks(); };
+$("b-rim").onclick = () => { tRim = video.currentTime; updateMarks(); };
+function updateMarks() {
+  const s = [];
+  if (tRelease != null) s.push(`球離手 ${tRelease.toFixed(2)} s`);
+  if (tRim != null) s.push(`球到框 ${tRim.toFixed(2)} s（飛行 ${(tRim - tRelease).toFixed(2)} s）`);
+  $("marks").textContent = s.length ? s.join("　|　") : "尚未標記。";
+  $("b-run").disabled = tRelease == null;
+}
+
+// ---------- 分析 ----------
+$("b-run").onclick = runAnalysis;
+async function runAnalysis() {
+  if (!landmarker) { toast("模型還沒好"); return; }
+  fps = +$("fps").value || 30;
+  const hand = $("hand").value;
+  const t0 = Math.max(0, tRelease - 1.5), t1 = Math.min(duration, tRelease + 0.8);
+  const n = Math.round((t1 - t0) * fps);
+  frames = []; $("b-run").disabled = true;
+  const bar = $("prog").firstElementChild;
+  let tsBase = performance.now();
+  for (let i = 0; i <= n; i++) {
+    const t = t0 + i / fps;
+    await seek(t);
+    const r = landmarker.detectForVideo(video, tsBase + i * (1000 / fps));
+    if (r.landmarks && r.landmarks.length) {
+      frames.push({ t, img: r.landmarks[0], world: r.worldLandmarks[0] });
+    } else {
+      frames.push({ t, img: null, world: null });
+    }
+    bar.style.width = (100 * i / n).toFixed(0) + "%";
+    $("runinfo").textContent = `分析中 ${i}/${n}`;
+  }
+  // 補洞：沒偵測到的幀用相鄰幀
+  for (let i = 0; i < frames.length; i++) if (!frames[i].img) { const j = frames.findIndex((f, k) => k > i && f.img); const p = frames.slice(0, i).reverse().find((f) => f.img); const s = p || frames[j]; if (!s) { toast("幾乎沒偵測到人"); $("b-run").disabled = false; return; } frames[i].img = s.img; frames[i].world = s.world; }
+  frames = M.smooth(frames);
+  winStart = t0;
+  relIdx = Math.round((tRelease - t0) * fps);
+  $("c-res").style.display = "";
+  compute();
+  $("runinfo").textContent = "完成";
+  $("b-run").disabled = false;
+  $("scrub2").max = frames.length - 1; $("scrub2").value = relIdx;
+  await showFrame(relIdx);
+  $("c-res").scrollIntoView({ behavior: "smooth" });
+}
+$("scrub2").addEventListener("input", (e) => showFrame(+e.target.value));
+$("b-relm").onclick = () => { relIdx = Math.max(0, relIdx - 1); compute(); showFrame(relIdx); };
+$("b-relp").onclick = () => { relIdx = Math.min(frames.length - 1, relIdx + 1); compute(); showFrame(relIdx); };
+
+function compute() {
+  const hand = $("hand").value, H = (+$("height").value || 185) / 100, D = +$("dist").value || 6.9;
+  const f = frames[relIdx];
+  // 尺度：MediaPipe 世界座標約為公尺，用身高校正（鼻~腳踝 ≈ 0.93 身高）
+  const standing = frames[Math.max(0, relIdx - Math.round(fps * 1.2))];
+  const nose = standing.world[M.LM.nose], ank = standing.world[M.LM.l_ank], ank2 = standing.world[M.LM.r_ank];
+  const measured = Math.max(0.5, Math.max(ank.y, ank2.y) - nose.y);
+  const scale = (H * 0.93) / measured;
+  const camDirs = { back: [0, -1], front: [0, 1], left: [1, 0], right: [-1, 0], backleft: [0.7071, -0.7071], backright: [-0.7071, -0.7071] };
+  const cam = $("cam").value;
+  let d, L;
+  if (cam === "auto") { d = M.shootDir(f.world, hand); L = M.leftDir(f.world); }
+  else { const [dx, dz] = camDirs[cam]; d = { x: dx, y: 0, z: dz }; L = { x: dz, y: 0, z: -dx }; }
+  const tm = M.timing(frames, relIdx, fps, hand);
+  const set = frames[tm.lowestIdx];
+  const ang = M.jointAngles(f.world, hand);
+  const angSet = M.jointAngles(set.world, hand);
+  const phis = { back: 0, front: 180, left: -90, right: 90, backleft: -45, backright: 45 };
+  const feetSet = cam === "auto" ? M.footMetrics(set.world, d, L, scale)
+                                 : M.footMetricsImage(set.img, ov.width, ov.height, phis[cam], H);
+  const feetRel = M.footMetrics(f.world, d, L, scale);
+  const al = M.alignment(f.world, d, L, hand, scale);
+  const ft = M.forceTransfer(frames, tm.lowestIdx, relIdx, hand);
+  const relH = M.releaseHeight(f.world, hand, scale) + 0.05;   // 腳踝離地約 5cm
+  const series = frames.map((fr) => ({ t: fr.t - tRelease, ...M.jointAngles(fr.world, hand) }));
+  const auto = M.autoRelease(frames, hand);
+  let phys = null, T = null;
+  if (tRim != null && tRim > tRelease) { T = tRim - (winStart + relIdx / fps); phys = M.physics(T, D, relH + (tm.jumpNorm * H * 0.93)); }
+  result = { date: new Date().toISOString(), hand, heightCm: H * 100, distM: D, fps,
+    releaseT: winStart + relIdx / fps, autoReleaseT: winStart + auto / fps,
+    elbow: ang.elbow, shoulder: ang.shoulder, wrist: ang.wrist, trunkLean: ang.trunkLean,
+    kneeSetR: angSet.r_knee, kneeSetL: angSet.l_knee, hipSet: angSet.r_hip,
+    lowestToReleaseS: tm.lowestToReleaseS, takeoffToReleaseS: tm.takeoffToReleaseS, jumpCm: tm.jumpNorm * H * 93,
+    rFootClock: feetSet.rClock, lFootClock: feetSet.lClock, rFootDeg: feetSet.rFootDeg, lFootDeg: feetSet.lFootDeg,
+    rFootOk: feetSet.rReliable ?? null, lFootOk: feetSet.lReliable ?? null,
+    staggerCm: feetSet.staggerCm, widthCm: feetSet.widthCm, widthShoulder: feetSet.widthShoulder, widthHip: feetSet.widthHip,
+    elbowSet: angSet.elbow, wristSet: angSet.wrist, shoulderSet: angSet.shoulder,
+    alignMaxDevCm: al.maxDevCm, alignKneeCm: al.devCm.knee, alignHipCm: al.devCm.hip, alignShoCm: al.devCm.sho, alignElbCm: al.devCm.elb,
+    lineLeanLatDeg: al.lineLeanLatDeg, lineLeanFwdDeg: al.lineLeanFwdDeg,
+    forceAngleDeg: ft.angleDeg, releaseHeightM: relH + tm.jumpNorm * H * 0.93,
+    flightT: T, launchDeg: phys?.angleDeg ?? null, speedMps: phys?.speed ?? null, entryDeg: phys?.entryDeg ?? null, apexM: phys?.apexAboveRelease ?? null,
+    series, lowestIdx: tm.lowestIdx, relIdx };
+  render();
+  window.__result = result;
+}
+const fmt = (v, d = 0) => (v == null || Number.isNaN(v)) ? "–" : (+v).toFixed(d);
+function metric(k, v, u, ref) { return `<div class="m"><div class="k">${k}</div><div class="v">${v} <span class="u">${u || ""}</span></div>${ref ? `<div class="ref">${ref}</div>` : ""}</div>`; }
+function render() {
+  const r = result;
+  const clk = (c) => c == null ? "–" : (Number.isInteger(c) ? `${c} 點` : `${Math.floor(c)} 點半`);
+  let h = "";
+  h += `<h3 style="font-size:14px;margin:10px 0 6px">出手瞬間（上肢）</h3><div class="grid">`;
+  h += metric("手肘角", fmt(r.elbow), "°", "出手時多在 150–175°");
+  h += metric("肩角", fmt(r.shoulder), "°", "手臂高舉 150–180°");
+  h += metric("腕角", fmt(r.wrist), "°", "越小＝下壓越多");
+  h += metric("軀幹前傾", fmt(r.trunkLean), "°", "0 = 直立");
+  h += metric("出手高度", fmt(r.releaseHeightM, 2), "m", "含跳高");
+  h += `</div><h3 style="font-size:14px;margin:10px 0 6px">舉球定位（最低點時）</h3><div class="grid">`;
+  h += metric("手肘角", fmt(r.elbowSet), "°", "目標 ≈ 90°");
+  h += metric("腕角", fmt(r.wristSet), "°", "目標 ≈ 90°（手腕後翻）");
+  h += metric("肩角", fmt(r.shoulderSet), "°", "");
+  h += `</div><h3 style="font-size:14px;margin:10px 0 6px">下肢與站位（最低點時）</h3><div class="grid">`;
+  h += metric("右腳尖", r.rFootOk === false ? "看不清" : clk(r.rFootClock), r.rFootOk === false ? "" : `(${fmt(r.rFootDeg)}°)`, r.rFootOk === false ? "此機位腳被遮或正對鏡頭，換側邊/斜 45° 機位" : "目標 11 點 ≈ +30°");
+  h += metric("左腳尖", r.lFootOk === false ? "看不清" : clk(r.lFootClock), r.lFootOk === false ? "" : `(${fmt(r.lFootDeg)}°)`, "");
+  h += metric("前後站位", fmt(r.staggerCm), "cm", "正 = 右腳在前");
+  h += metric("左右站寬", fmt(r.widthCm), "cm", r.widthHip != null ? `${fmt(r.widthHip, 2)} 個髖寬（目標 ≈ 1）` : "");
+  h += metric("右膝角(最低點)", fmt(r.kneeSetR), "°", "");
+  h += metric("左膝角(最低點)", fmt(r.kneeSetL), "°", "");
+  h += `</div><h3 style="font-size:14px;margin:10px 0 6px">力量傳遞</h3><div class="grid">`;
+  h += metric("踝→腕直線最大偏差", fmt(r.alignMaxDevCm), "cm", `膝 ${fmt(r.alignKneeCm)} / 髖 ${fmt(r.alignHipCm)} / 肩 ${fmt(r.alignShoCm)} / 肘 ${fmt(r.alignElbCm)}`);
+  h += metric("直線左右傾", fmt(r.lineLeanLatDeg), "°", "正 = 腕在踝的左側");
+  h += metric("直線前後傾", fmt(r.lineLeanFwdDeg), "°", "正 = 腕在踝前方");
+  h += metric("髖 vs 腕 方向差", fmt(r.forceAngleDeg), "°", "越接近 0 越一致");
+  h += `</div><h3 style="font-size:14px;margin:10px 0 6px">時間與球</h3><div class="grid">`;
+  h += metric("最低點→出手", fmt(r.lowestToReleaseS, 2), "s", "");
+  h += metric("起跳→出手", fmt(r.takeoffToReleaseS, 2), "s", "");
+  h += metric("跳高(估)", fmt(r.jumpCm), "cm", "");
+  if (r.flightT) {
+    h += metric("飛行時間", fmt(r.flightT, 2), "s", "");
+    h += metric("出手角", fmt(r.launchDeg), "°", "三分常見 48–55°");
+    h += metric("出手球速", fmt(r.speedMps, 1), "m/s", "");
+    h += metric("入框角", fmt(r.entryDeg), "°", "45° 以上較柔");
+  } else {
+    h += `<div class="m"><div class="k">出手角 / 球速</div><div class="v" style="font-size:13px;font-weight:400">未標記「球到籃框」</div></div>`;
+  }
+  h += `</div>`;
+  if (Math.abs(r.autoReleaseT - r.releaseT) > 0.08) h += `<div class="note">⚠ 依手肘伸直自動判定的出手點在 ${r.autoReleaseT.toFixed(2)} s，和你標的 ${r.releaseT.toFixed(2)} s 差了 ${Math.round((r.autoReleaseT - r.releaseT) * fps)} 幀，可用上面按鈕比較看看。</div>`;
+  $("res").innerHTML = h;
+  $("dbgtbl").textContent = ["i\tt\telb3D\telb2D\twri3D\tsho3D\trknee\tlknee\thipY\tankY\trFoot(x,z)\tlFoot(x,z)"].concat(frames.map((f, i) => {
+    const a = M.jointAngles(f.world, r.hand), a2 = M.jointAngles2D(f.img, r.hand);
+    const hipY = (f.img[23].y + f.img[24].y) / 2, ankY = (f.img[27].y + f.img[28].y) / 2;
+    return [i, (f.t - r.releaseT).toFixed(2), a.elbow.toFixed(0), a2.elbow.toFixed(0), a.wrist.toFixed(0), a.shoulder.toFixed(0), a.r_knee.toFixed(0), a.l_knee.toFixed(0), hipY.toFixed(3), ankY.toFixed(3), `${(f.world[32].x - f.world[30].x).toFixed(2)},${(f.world[32].z - f.world[30].z).toFixed(2)}`, `${(f.world[31].x - f.world[29].x).toFixed(2)},${(f.world[31].z - f.world[29].z).toFixed(2)}`].join("\t") + (i === r.relIdx ? " <= 出手" : i === r.lowestIdx ? " <= 最低" : "");
+  })).join("\n");
+  $("relinfo").textContent = `${r.releaseT.toFixed(2)} s`;
+  drawChart($("ch1"), r.series, ["elbow", "shoulder", "wrist"], ["手肘", "肩", "腕"], r);
+  drawChart($("ch2"), r.series, ["r_knee", "l_knee", "trunkLean"], ["右膝", "左膝", "軀幹前傾"], r);
+}
+function drawChart(cv, series, keys, names, r) {
+  const W = cv.clientWidth * devicePixelRatio, Hh = cv.clientHeight * devicePixelRatio;
+  cv.width = W; cv.height = Hh;
+  const c = cv.getContext("2d"); c.clearRect(0, 0, W, Hh);
+  const pad = 30 * devicePixelRatio, x0 = series[0].t, x1 = series[series.length - 1].t;
+  const X = (t) => pad + (t - x0) / (x1 - x0) * (W - pad * 1.3), Y = (v) => Hh - pad / 2 - v / 180 * (Hh - pad);
+  c.strokeStyle = "#2a2f3a"; c.lineWidth = 1;
+  for (const v of [0, 90, 180]) { c.beginPath(); c.moveTo(pad, Y(v)); c.lineTo(W, Y(v)); c.stroke(); c.fillStyle = "#8b93a7"; c.font = `${10 * devicePixelRatio}px sans-serif`; c.fillText(v + "°", 2, Y(v) + 4); }
+  c.strokeStyle = "#ffb347"; c.beginPath(); c.moveTo(X(0), 0); c.lineTo(X(0), Hh); c.stroke();
+  const tl = series[r.lowestIdx].t; c.strokeStyle = "#5ad38a"; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(X(tl), 0); c.lineTo(X(tl), Hh); c.stroke(); c.setLineDash([]);
+  const cols = ["#ffb347", "#5ad38a", "#6ab0ff"];
+  keys.forEach((k, i) => {
+    c.strokeStyle = cols[i]; c.lineWidth = 2 * devicePixelRatio; c.beginPath();
+    series.forEach((s, j) => { const y = Y(s[k]); j ? c.lineTo(X(s.t), y) : c.moveTo(X(s.t), y); });
+    c.stroke();
+    c.fillStyle = cols[i]; c.fillText(names[i], pad + i * 60 * devicePixelRatio, 12 * devicePixelRatio);
+  });
+  c.fillStyle = "#8b93a7"; c.fillText("橘線=出手  綠虛線=最低點", W - 150 * devicePixelRatio, 12 * devicePixelRatio);
+}
+
+// ---------- 骨架顯示 ----------
+const EDGES = [[11,12],[11,13],[13,15],[15,19],[12,14],[14,16],[16,20],[11,23],[12,24],[23,24],[23,25],[25,27],[27,29],[29,31],[27,31],[24,26],[26,28],[28,30],[30,32],[28,32]];
+async function showFrame(i) {
+  const f = frames[i]; if (!f) return;
+  await seek(f.t);
+  octx.clearRect(0, 0, ov.width, ov.height);
+  const P = f.img, w = ov.width, h = ov.height;
+  octx.lineWidth = Math.max(2, w / 300); octx.strokeStyle = i === relIdx ? "#ffb347" : "#5ad38a";
+  for (const [a, b] of EDGES) { octx.beginPath(); octx.moveTo(P[a].x * w, P[a].y * h); octx.lineTo(P[b].x * w, P[b].y * h); octx.stroke(); }
+  octx.fillStyle = "#fff";
+  for (let k = 11; k < 33; k++) { octx.beginPath(); octx.arc(P[k].x * w, P[k].y * h, Math.max(3, w / 200), 0, 7); octx.fill(); }
+  octx.fillStyle = "#ffb347"; octx.font = `${Math.max(14, w / 40)}px sans-serif`;
+  octx.fillText(`${(f.t).toFixed(2)}s ${i === relIdx ? "出手" : i === result?.lowestIdx ? "最低點" : ""}`, 10, Math.max(18, w / 30));
+}
+
+// ---------- 紀錄 ----------
+const KEY = "shot-history";
+const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch { return []; } };
+const save = (a) => { try { localStorage.setItem(KEY, JSON.stringify(a)); } catch {} };
+const COLS = [["date","日期"],["elbow","手肘°"],["shoulder","肩°"],["wrist","腕°"],["rFootClock","右腳"],["lFootClock","左腳"],["elbowSet","定位肘°"],["wristSet","定位腕°"],["staggerCm","前後cm"],["widthHip","站寬/髖寬"],["alignMaxDevCm","直線偏差cm"],["forceAngleDeg","髖腕差°"],["lowestToReleaseS","最低→出手s"],["jumpCm","跳高cm"],["launchDeg","出手角°"],["speedMps","球速"],["entryDeg","入框角°"]];
+function renderHist() {
+  const a = load();
+  if (!a.length) { $("hist").innerHTML = "尚無紀錄。"; return; }
+  let h = `<div style="overflow:auto"><table><tr>${COLS.map((c) => `<th>${c[1]}</th>`).join("")}</tr>`;
+  for (const r of a.slice().reverse()) h += `<tr>${COLS.map(([k]) => `<td>${k === "date" ? r.date.slice(5, 16).replace("T", " ") : ((k === "rFootClock" && r.rFootOk === false) || (k === "lFootClock" && r.lFootOk === false)) ? "–" : fmt(r[k], k.includes("S") || k === "speedMps" || k === "widthHip" ? 2 : 0)}</td>`).join("")}</tr>`;
+  $("hist").innerHTML = h + "</table></div>";
+}
+$("b-save").onclick = () => { const a = load(); const { series, ...rest } = result; a.push(rest); save(a); renderHist(); toast("已存"); };
+$("b-clear").onclick = () => { save([]); renderHist(); };
+$("b-csv").onclick = async () => { const a = load(); const s = [COLS.map((c) => c[1]).join(","), ...a.map((r) => COLS.map(([k]) => r[k] ?? "").join(","))].join("\n"); try { await navigator.clipboard.writeText(s); toast("已複製 CSV"); } catch { toast("無法複製"); } };
+$("b-copy").onclick = async () => { const { series, ...rest } = result; try { await navigator.clipboard.writeText(JSON.stringify(rest, null, 1)); toast("已複製"); } catch { toast("無法複製"); } };
+renderHist();
+
+// ---------- 示範模式（#demo）：載入內建影片並自動分析 ----------
+if (location.hash === "#demo") {
+  (async () => {
+    while (!landmarker && !$("status").textContent.includes("失敗")) await new Promise((r) => setTimeout(r, 300));
+    const blob = await (await fetch("./demo.mp4")).blob();
+    await openVideo(new File([blob], "demo.mp4", { type: "video/mp4" }));
+    tRelease = 182 / 29.97; tRim = 220 / 29.97; updateMarks();
+    await runAnalysis();
+  })();
+}
+</script>
+</body>
+</html>
