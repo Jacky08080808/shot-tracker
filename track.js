@@ -79,3 +79,24 @@ export function createBallTrack({ maxAgeMs = 1500, maxDiamPerSec = 60, slackDiam
   };
   return tr;
 }
+
+/** 點是否在籃框附近：左右各一個框寬、上方一個框高、下方半個框高 */
+export function inHoopRegion(pt, hoop) {
+  if (!hoop || !pt) return false;
+  const w = hoop.x2 - hoop.x1, h = hoop.y2 - hoop.y1, cx = (hoop.x1 + hoop.x2) / 2, cy = (hoop.y1 + hoop.y2) / 2;
+  return pt.x > cx - w && pt.x < cx + w && pt.y > cy - h && pt.y < cy + 0.5 * h;
+}
+
+/**
+ * 從偵測結果挑出這一幀的籃球。一般位置要求分數 ≥ hi；
+ * 球在籃框旁常被籃網或籃板干擾而分數偏低，所以籃框已定位時，框附近只要求 ≥ lo。
+ */
+export function pickBall(dets, hoop, { hi = 0.3, lo = 0.15 } = {}) {
+  let best = null;
+  for (const d of dets || []) {
+    if (d.cls !== 0) continue;
+    const ok = d.score >= hi || (d.score >= lo && inHoopRegion({ x: (d.x1 + d.x2) / 2, y: (d.y1 + d.y2) / 2 }, hoop));
+    if (ok && (!best || d.score > best.score)) best = d;
+  }
+  return best;
+}

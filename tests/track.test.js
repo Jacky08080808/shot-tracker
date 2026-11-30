@@ -150,3 +150,33 @@ test("pickBest returns the highest-scoring detection of a class, or null", () =>
   assert.equal(pickBest([], 0), null);
   assert.equal(pickBest(null, 0), null);
 });
+
+import { inHoopRegion, pickBall } from "../track.js";
+
+const HOOP = { x1: 100, y1: 100, x2: 140, y2: 140 };   // 中心 (120,120)，寬高 40
+
+test("inHoopRegion: one hoop-width either side, one height above, half a height below", () => {
+  assert.equal(inHoopRegion({ x: 120, y: 120 }, HOOP), true);
+  assert.equal(inHoopRegion({ x: 85, y: 85 }, HOOP), true);
+  assert.equal(inHoopRegion({ x: 75, y: 120 }, HOOP), false);   // 太左
+  assert.equal(inHoopRegion({ x: 120, y: 75 }, HOOP), false);   // 太高
+  assert.equal(inHoopRegion({ x: 120, y: 145 }, HOOP), false);  // 太低
+  assert.equal(inHoopRegion({ x: 120, y: 120 }, null), false);
+});
+
+const bd = (cx, cy, score) => ({ cls: 0, score, x1: cx - 10, y1: cy - 10, x2: cx + 10, y2: cy + 10 });
+
+test("pickBall: needs 0.3 in open court but only 0.15 next to the locked hoop", () => {
+  assert.equal(pickBall([bd(500, 400, 0.2)], HOOP), null);
+  assert.equal(pickBall([bd(500, 400, 0.35)], HOOP).score, 0.35);
+  assert.equal(pickBall([bd(120, 110, 0.2)], HOOP).score, 0.2);
+  assert.equal(pickBall([bd(120, 110, 0.2)], null), null);
+  assert.equal(pickBall([bd(120, 110, 0.1)], HOOP), null);
+});
+
+test("pickBall: highest score wins and hoops are never returned", () => {
+  const dets = [bd(500, 400, 0.5), bd(300, 200, 0.8), { cls: 1, score: 0.99, x1: 100, y1: 100, x2: 140, y2: 140 }];
+  assert.equal(pickBall(dets, HOOP).score, 0.8);
+  assert.equal(pickBall([], HOOP), null);
+  assert.equal(pickBall(null, HOOP), null);
+});

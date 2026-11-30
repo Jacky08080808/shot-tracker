@@ -42,12 +42,58 @@
   .note { font-size:12px; color:var(--mut); margin-top:6px; }
   #toast { position:fixed; left:50%; bottom:30px; transform:translateX(-50%); background:#262b36; padding:8px 14px; border-radius:10px; font-size:13px; display:none; }
   canvas.chart { width:100%; height:160px; background:#0f1115; border-radius:8px; }
+  [hidden] { display:none !important; }
+  .tabs { display:flex; gap:6px; padding:4px 12px 0; max-width:720px; margin:0 auto; }
+  .tabs button { flex:1; background:transparent; border:1px solid var(--line); color:var(--mut); border-radius:10px; padding:9px 0; font-size:15px; }
+  .tabs button.on { background:var(--card); color:var(--acc); border-color:var(--acc); font-weight:600; }
+  .stage { position:relative; width:100%; background:#000; border-radius:10px; overflow:hidden; margin-top:10px; }
+  .stage video { width:100%; display:block; }
+  .stage canvas { position:absolute; left:0; top:0; width:100%; height:100%; pointer-events:none; }
+  .stage.drawing { touch-action:none; cursor:crosshair; outline:2px dashed #6ab0ff; outline-offset:-2px; }
+  .chips { margin-top:8px; }
+  .chip { background:#0f1115; border:1px solid var(--line); border-radius:999px; padding:4px 10px; font-size:12px; color:var(--mut); font-variant-numeric:tabular-nums; }
+  .chip.ok { color:var(--ok); border-color:#2f6b4a; }
+  .filebtn { display:inline-block; background:#262b36; color:var(--txt); border:1px solid var(--line); border-radius:10px; padding:9px 12px; font-size:14px; cursor:pointer; }
+  #lv-status { margin-top:8px; min-height:1.5em; }
 </style>
 </head>
 <body>
-<header><h1>🏀 投籃分析</h1><span id="status">載入模型中…</span></header>
+<header><h1>🏀 投籃分析</h1><span id="status">載入姿勢模型中…</span></header>
+<nav class="tabs" role="tablist">
+  <button id="tab-live" role="tab" class="on">即時練習</button>
+  <button id="tab-analyze" role="tab">影片分析</button>
+</nav>
 <main>
 
+<section id="mode-live">
+<div class="card">
+  <h2>即時練習</h2>
+  <div class="row">
+    <button id="lv-cam" class="primary">開啟鏡頭</button>
+    <button id="lv-stop" disabled>停止</button>
+    <label class="filebtn">用影片測試<input type="file" id="lv-file" accept="video/*" hidden></label>
+  </div>
+  <div class="hint" id="lv-status">準備中…</div>
+  <div class="stage" id="lv-stage" style="display:none"><video id="lv-video" playsinline muted></video><canvas id="lv-ov"></canvas></div>
+  <div class="row chips">
+    <span class="chip" id="lv-backend">運算：–</span>
+    <span class="chip" id="lv-fps">– fps</span>
+    <span class="chip" id="lv-hoop">籃框：–</span>
+    <span class="chip" id="lv-ball">球：–</span>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <button id="lv-relock">重新定位籃框</button>
+    <button id="lv-manual">手動框選籃框</button>
+  </div>
+  <div class="hint" style="margin-top:8px">
+  把手機架在身後、正對籃框，讓籃框完整入鏡。系統會先找籃框，位置穩定後鎖定成綠色框，之後只追蹤籃球。
+  手機被碰到或換位置時，按「重新定位籃框」。自動找不到時，用「手動框選籃框」自己框。
+  這一版先做到偵測，出手數與命中率的計算會在下一步加入。
+  </div>
+</div>
+</section>
+
+<section id="mode-analyze" hidden>
 <div class="card" id="c-load">
   <h2>1. 選影片</h2>
   <div class="row">
@@ -121,6 +167,7 @@
   所有角度來自 MediaPipe 的 3D 世界座標估計，深度方向誤差較大，同一機位、同一距離下做前後比較最可靠。
   </div>
 </div>
+</section>
 </main>
 <div id="toast"></div>
 
@@ -147,10 +194,10 @@ async function loadModel() {
   const order = want === "CPU" ? ["CPU"] : ["GPU", "CPU"];
   let lastErr = null;
   for (const d of order) {
-    try { log(`載入模型 (${d})…`); landmarker = await mk(d); log(`模型就緒 (${d})`); return; }
+    try { log(`載入姿勢模型 (${d})…`); landmarker = await mk(d); log(`姿勢模型就緒 (${d})`); return; }
     catch (e) { lastErr = e; console.warn(d + " 失敗", e); }
   }
-  log("模型載入失敗：" + (lastErr && lastErr.message));
+  log("姿勢模型載入失敗：" + (lastErr && lastErr.message));
 }
 loadModel();
 $("delegate").addEventListener("change", () => { landmarker = null; loadModel(); });
@@ -408,5 +455,6 @@ if (location.hash === "#demo") {
   })();
 }
 </script>
+<script type="module" src="./live.js"></script>
 </body>
 </html>
